@@ -44,7 +44,8 @@ window.MeeshoAutofillEngine = (() => {
   }
 
   /**
-   * Dangerous action filter: GUARANTEES no Discard, Cancel, Submit, or Save buttons are EVER touched.
+   * Dangerous action filter: GUARANTEES no Discard, Cancel, Submit, or Save buttons are EVER touched,
+   * while NEVER blocking legitimate form fields, dropdowns, or options (e.g. "Backpack", "Back Cover").
    */
   function isDangerousActionElement(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return true;
@@ -54,26 +55,41 @@ window.MeeshoAutofillEngine = (() => {
       return true;
     }
 
-    const checkElements = [
-      el,
-      el.closest("button, a, [role='button'], [class*='btn' i], [class*='header' i], [class*='nav' i], [class*='modal' i]")
-    ].filter(Boolean);
+    // Never block actual form controls, dropdown triggers, listboxes, or options
+    const tag = el.tagName;
+    const role = el.getAttribute("role");
+    const hasPopup = el.getAttribute("aria-haspopup");
+    if (
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      el.isContentEditable ||
+      role === "combobox" ||
+      role === "listbox" ||
+      role === "option" ||
+      hasPopup === "listbox" ||
+      hasPopup === "true"
+    ) {
+      return false;
+    }
 
-    const dangerKeywords = [
-      "discard", "cancel", "submit", "publish", "delete", "leave",
-      "exit", "go back", "back", "add single catalog", "qc pass", "qc"
-    ];
+    // Check only genuine action/navigation elements (not dropdown triggers with role="button")
+    const actionAncestor = el.closest("button, a, [class*='btn' i], [class*='header' i], [class*='nav' i], [class*='modal' i]");
+    const checkElements = [el, actionAncestor].filter(Boolean);
+
+    const dangerPattern = /\b(discard|cancel|submit|publish|delete|leave|exit|go back|add single catalog|qc pass|qc)\b/i;
 
     for (const item of checkElements) {
-      const text = (item.textContent || "").toLowerCase().trim();
-      const aria = (item.getAttribute("aria-label") || "").toLowerCase().trim();
-      const className = String(item.className || "").toLowerCase();
-      const id = String(item.id || "").toLowerCase();
+      if (item.getAttribute("role") === "combobox" || item.getAttribute("aria-haspopup") === "listbox") {
+        continue;
+      }
+      const text = (item.textContent || "").trim();
+      const aria = (item.getAttribute("aria-label") || "").trim();
+      const id = String(item.id || "");
 
-      for (const kw of dangerKeywords) {
-        if (text.includes(kw) || aria.includes(kw) || className.includes(kw) || id.includes(kw)) {
-          return true;
-        }
+      // Only treat short action-button text as dangerous (avoid blocking large containers)
+      if ((text.length <= 60 && dangerPattern.test(text)) || dangerPattern.test(aria) || dangerPattern.test(id)) {
+        return true;
       }
     }
 
@@ -161,12 +177,18 @@ window.MeeshoAutofillEngine = (() => {
         return false;
       }
 
+      if (element._valueTracker) {
+        element._valueTracker.setValue((element.value || "") + "\0");
+      }
       if (nativeInputValueSetter) {
         nativeInputValueSetter.call(element, stringValue);
       } else {
         element.value = stringValue;
       }
     } else if (element.tagName === "TEXTAREA") {
+      if (element._valueTracker) {
+        element._valueTracker.setValue((element.value || "") + "\0");
+      }
       if (nativeTextareaValueSetter) {
         nativeTextareaValueSetter.call(element, stringValue);
       } else {
@@ -850,6 +872,7 @@ window.MeeshoAutofillEngine = (() => {
     const trigger =
       element.closest(".ant-select") ||
       element.closest("[role='combobox']") ||
+      element.closest("[aria-haspopup='listbox']") ||
       element.closest("[class*='select' i]:not(label):not(span):not(p)") ||
       element.closest("[class*='dropdown' i]:not(label)") ||
       element;
@@ -928,9 +951,9 @@ window.MeeshoAutofillEngine = (() => {
           searchInput.dispatchEvent(new Event("input",  { bubbles: true }));
           searchInput.dispatchEvent(new Event("change", { bubbles: true }));
 
-          // Polling wait for the filtered option to render in the DOM (accommodates search debounce)
-          for (let waitStep = 0; waitStep < 14; waitStep++) {
-            await sleep(50);
+          // Polling wait for the filtered option to render in the DOM (accommodates API/search debounce)
+          for (let waitStep = 0; waitStep < 22; waitStep++) {
+            await sleep(55);
             optionEl = findOption();
             if (optionEl) break;
 
@@ -1108,19 +1131,35 @@ window.MeeshoAutofillEngine = (() => {
 
       let val = "";
 
-      if (fd.isCustomDropdown || fd.isDropdown) {
-        const valContainer = el.querySelector(
-          "[class*='singleValue' i], [class*='selection-item' i], [class*='value' i], [class*='selected' i], [class*='placeholder' i]"
-        );
-        let rawText = valContainer ? valContainer.textContent.trim() : el.textContent.trim();
-
-        const innerInput = el.tagName === "INPUT" ? el : el.querySelector("input");
-        if (innerInput && innerInput.value && !innerInput.value.toLowerCase().startsWith("select")) {
-          rawText = innerInput.value.trim();
+      if (fd.type === "radio-group" && Array.isArray(fd.radioElements)) {
+        const checkedRadio = fd.radioElements.find(r => r.checked);
+        if (checkedRadio) {
+          const radioLabel = checkedRadio.closest("label")?.textContent?.trim()
+            || window.MeeshoFieldMapper.extractLabel(checkedRadio);
+          val = (radioLabel && radioLabel !== fd.label) ? radioLabel : (checkedRadio.value || "Selected");
         }
+      } else if (fd.isCustomDropdown || fd.isDropdown) {
+        // Check for multi-select tag chips first
+        const chips = Array.from(el.querySelectorAll(
+          ".ant-select-selection-item-content, [class*='multiValue' i], [class*='chip' i], [class*='tag' i]"
+        )).map(c => c.textContent.replace(/[✕×\u00d7]/g, "").trim()).filter(Boolean);
 
-        if (rawText && !rawText.toLowerCase().startsWith("select") && rawText.toLowerCase() !== "choose") {
-          val = rawText.replace(/[▼▲\u25BC\u25B2\u2193\u2191✕×\u00d7]/g, "").replace(/\s+/g, " ").trim();
+        if (chips.length > 0) {
+          val = chips.join(", ");
+        } else {
+          const valContainer = el.querySelector(
+            "[class*='singleValue' i], [class*='selection-item' i], [class*='value' i], [class*='selected' i], [class*='placeholder' i]"
+          );
+          let rawText = valContainer ? valContainer.textContent.trim() : el.textContent.trim();
+
+          const innerInput = el.tagName === "INPUT" ? el : el.querySelector("input");
+          if (innerInput && innerInput.value && !innerInput.value.toLowerCase().startsWith("select")) {
+            rawText = innerInput.value.trim();
+          }
+
+          if (rawText && !rawText.toLowerCase().startsWith("select") && rawText.toLowerCase() !== "choose") {
+            val = rawText.replace(/[▼▲\u25BC\u25B2\u2193\u2191✕×\u00d7]/g, "").replace(/\s+/g, " ").trim();
+          }
         }
       } else if (el.tagName === "INPUT") {
         const type = (el.type || "").toLowerCase();
@@ -1150,13 +1189,17 @@ window.MeeshoAutofillEngine = (() => {
         }
       }
 
-      capturedFields[fd.key] = {
-        key: fd.key,
-        label: fd.label,
-        value: val,
-        section: fd.section,
-        type: fd.type
-      };
+      // Avoid overwriting a non-empty captured field with an empty duplicate (e.g. multi-row tables or similar labels)
+      const existing = capturedFields[fd.key];
+      if (!existing || (val && !existing.value)) {
+        capturedFields[fd.key] = {
+          key: fd.key,
+          label: fd.label,
+          value: val,
+          section: fd.section,
+          type: fd.type
+        };
+      }
 
       fieldList.push({
         key: fd.key,
@@ -1248,7 +1291,37 @@ window.MeeshoAutofillEngine = (() => {
   }
 
   /**
+   * Fill a radio-group field by matching targetValue against each radio's value, id, or label.
+   */
+  function fillRadioGroup(fd, targetValue) {
+    if (!fd || !Array.isArray(fd.radioElements) || !targetValue) return false;
+    const normTarget = window.MeeshoFieldMapper.normalizeText(String(targetValue)).toLowerCase();
+    for (const r of fd.radioElements) {
+      const rVal = window.MeeshoFieldMapper.normalizeText(r.value || "").toLowerCase();
+      const rId = window.MeeshoFieldMapper.normalizeText(r.id || "").toLowerCase();
+      const rLabel = window.MeeshoFieldMapper.normalizeText(
+        r.closest("label")?.textContent || window.MeeshoFieldMapper.extractLabel(r) || ""
+      ).toLowerCase();
+
+      if (rVal === normTarget || rId === normTarget || rLabel === normTarget) {
+        if (!r.checked) {
+          dispatchFullClick(r.closest("label") || r);
+          if (!r.checked) {
+            r.checked = true;
+            r.dispatchEvent(new Event("change", { bubbles: true }));
+            r.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Autofill all matching fields on the page from the active profile.
+   * Uses a convergent multi-pass loop (up to 4 passes) so dynamic/conditional
+   * fields revealed in Other Attributes or Pricing tables are also filled.
    * Can be aborted at any moment via stopAutofill().
    */
   async function autofillAllFields(profile, options = {}) {
@@ -1260,7 +1333,7 @@ window.MeeshoAutofillEngine = (() => {
     abortRequested = false;
 
     const { highlight = true, delayMs = 200, onProgress = null } = options;
-    const fieldDescriptors = window.MeeshoFieldMapper.getAllListingFields(document);
+    let initialTotal = 0;
     const filledFields = [];
     const attempted = new Set();
     function followField(el) {
@@ -1268,126 +1341,95 @@ window.MeeshoAutofillEngine = (() => {
     }
 
     try {
-      // -----------------------------------------------------------------------
-      // Pass 1: Standard form inputs and dropdowns
-      // -----------------------------------------------------------------------
-      for (let i = 0; i < fieldDescriptors.length; i++) {
-        if (abortRequested) {
-          await ensureDropdownClosed(null);
-          return {
-            success: true,
-            stopped: true,
-            totalDetected: fieldDescriptors.length,
-            filledCount: filledFields.length,
-            filledFields,
-            profileName: profile.name
-          };
-        }
+      const maxPasses = 4;
+      for (let pass = 1; pass <= maxPasses; pass++) {
+        if (abortRequested) break;
 
-        const fd = fieldDescriptors[i];
-        const el = fd.element;
-
-        if (isDangerousActionElement(el)) continue;
-        const type = (el.type || "").toLowerCase();
-        if (type === "submit" || type === "button") continue;
-
-        const targetValue = resolveFieldValue(fd, profile);
-
-        if (targetValue !== undefined && targetValue !== null && String(targetValue).trim() !== "") {
-          attempted.add(el);
-          followField(el);
-          onProgress?.(i + 1, fieldDescriptors.length, fd.label);
-          let ok = false;
-
-          if (fd.isCustomDropdown || fd.isDropdown || el.tagName === "SELECT") {
-            ok = await fillDropdownField(el, targetValue, fd.key, highlight);
-          } else {
-            ok = setNativeValue(el, targetValue);
-          }
-
-          if (ok) {
-            if (highlight) highlightElement(el);
-            filledFields.push({
-              key: fd.key,
-              label: fd.label,
-              value: targetValue,
-              element: el
-            });
-          }
-
-          // Controlled pacing between fields
-          const stepDelay = (fd.isCustomDropdown || fd.isDropdown)
-            ? Math.max(delayMs, 200)
-            : Math.max(delayMs, 80);
-
-          if (!abortRequested && i + 1 < fieldDescriptors.length) {
-            await sleep(stepDelay);
-          }
-        }
-      }
-
-      // -----------------------------------------------------------------------
-      // Pass 2: Dynamic Dependent Fields (e.g. Pricing & Inventory Table)
-      // -----------------------------------------------------------------------
-      // Dropdowns already wait for dependent controls after Apply.
-
-      if (!abortRequested) {
-        // Auto-check "Copy price details to all sizes" checkbox if present
-        const copyCheckboxes = Array.from(document.querySelectorAll("input[type='checkbox']"))
-          .filter(c => !c.closest("#meesho-autolisting-host") && !isDangerousActionElement(c));
-        for (const cb of copyCheckboxes) {
-          const parentText = (cb.parentElement?.textContent || cb.closest("label, div, tr")?.textContent || "").toLowerCase();
-          if (parentText.includes("copy price details to all sizes")) {
-            if (!cb.checked) {
-              dispatchFullClick(cb);
+        // Before pass 2+, auto-check "Copy price details to all sizes" if present
+        if (pass >= 2) {
+          const copyCheckboxes = Array.from(document.querySelectorAll("input[type='checkbox']"))
+            .filter(c => !c.closest("#meesho-autolisting-host") && !isDangerousActionElement(c));
+          for (const cb of copyCheckboxes) {
+            const parentText = (cb.parentElement?.textContent || cb.closest("label, div, tr")?.textContent || "").toLowerCase();
+            if (parentText.includes("copy price details to all sizes")) {
               if (!cb.checked) {
-                cb.checked = true;
-                cb.dispatchEvent(new Event("change", { bubbles: true }));
-                cb.dispatchEvent(new Event("input",  { bubbles: true }));
+                dispatchFullClick(cb);
+                if (!cb.checked) {
+                  cb.checked = true;
+                  cb.dispatchEvent(new Event("change", { bubbles: true }));
+                  cb.dispatchEvent(new Event("input",  { bubbles: true }));
+                }
               }
+              break;
             }
-            break;
           }
         }
 
-        // Rescan all fields on the page to catch newly rendered table cells
-        const dynamicDescriptors = window.MeeshoFieldMapper.getAllListingFields(document);
-        for (let j = 0; j < dynamicDescriptors.length; j++) {
-          if (abortRequested) break;
-          const dfd = dynamicDescriptors[j];
-          const del = dfd.element;
+        const fieldDescriptors = window.MeeshoFieldMapper.getAllListingFields(document);
+        if (pass === 1) initialTotal = fieldDescriptors.length;
+        let filledInThisPass = 0;
 
-          if (isDangerousActionElement(del)) continue;
-          const dtype = (del.type || "").toLowerCase();
-          if (dtype === "submit" || dtype === "button") continue;
+        for (let i = 0; i < fieldDescriptors.length; i++) {
+          if (abortRequested) {
+            await ensureDropdownClosed(null);
+            return {
+              success: true,
+              stopped: true,
+              totalDetected: Math.max(initialTotal, fieldDescriptors.length),
+              filledCount: filledFields.length,
+              filledFields,
+              profileName: profile.name
+            };
+          }
 
-          // A searchable dropdown can clear its input after committing a
-          // selection. Its verified result still counts on the second pass.
-          if (attempted.has(del)) continue;
+          const fd = fieldDescriptors[i];
+          const el = fd.element;
 
-          const targetValue = resolveFieldValue(dfd, profile);
+          if (attempted.has(el)) continue;
+          if (isDangerousActionElement(el)) continue;
+          const type = (el.type || "").toLowerCase();
+          if (type === "submit" || type === "button") continue;
+
+          const targetValue = resolveFieldValue(fd, profile);
+
           if (targetValue !== undefined && targetValue !== null && String(targetValue).trim() !== "") {
-            followField(del);
-            onProgress?.(j + 1, dynamicDescriptors.length, dfd.label);
+            attempted.add(el);
+            followField(el);
+            onProgress?.(i + 1, fieldDescriptors.length, fd.label);
             let ok = false;
-            if (dfd.isCustomDropdown || dfd.isDropdown || del.tagName === "SELECT") {
-              ok = await fillDropdownField(del, targetValue, dfd.key, highlight);
+
+            if (fd.type === "radio-group") {
+              ok = fillRadioGroup(fd, targetValue);
+            } else if (fd.isCustomDropdown || fd.isDropdown || el.tagName === "SELECT") {
+              ok = await fillDropdownField(el, targetValue, fd.key, highlight);
             } else {
-              ok = setNativeValue(del, targetValue);
+              ok = setNativeValue(el, targetValue);
             }
 
             if (ok) {
-              if (highlight) highlightElement(del);
+              filledInThisPass++;
+              if (highlight) highlightElement(el);
               filledFields.push({
-                key: dfd.key,
-                label: dfd.label,
+                key: fd.key,
+                label: fd.label,
                 value: targetValue,
-                element: del
+                element: el
               });
             }
-            if (j + 1 < dynamicDescriptors.length) await sleep(80);
+
+            const stepDelay = (fd.isCustomDropdown || fd.isDropdown)
+              ? Math.max(delayMs, 200)
+              : Math.max(delayMs, 80);
+
+            if (!abortRequested && i + 1 < fieldDescriptors.length) {
+              await sleep(stepDelay);
+            }
           }
         }
+
+        // Stop if no new fields were filled in this pass (converged)
+        if (pass >= 2 && filledInThisPass === 0) break;
+        if (pass < maxPasses) await sleep(200);
       }
     } finally {
       isAutofillRunning = false;
@@ -1399,7 +1441,7 @@ window.MeeshoAutofillEngine = (() => {
     return {
       success: true,
       stopped: abortRequested,
-      totalDetected: Math.max(finalTotal, fieldDescriptors.length),
+      totalDetected: Math.max(finalTotal, initialTotal),
       filledCount: filledFields.length,
       filledFields,
       profileName: profile.name

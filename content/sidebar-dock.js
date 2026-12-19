@@ -209,30 +209,29 @@ window.MeeshoSidebar = (() => {
       `;
     }
 
-    const sections = {
-      "Specifications": [],
-      "Attributes": [],
-      "Pricing": [],
-      "Other Attributes": []
-    };
+    const sections = {};
 
     for (const [key, raw] of entries) {
       const val = typeof raw === "object" && raw !== null && "value" in raw ? raw.value : raw;
       const label = typeof raw === "object" && raw !== null && "label" in raw ? raw.label : key.replace(/_/g, " ");
-      const sectionName = typeof raw === "object" && raw !== null && "section" in raw ? raw.section : "";
+      const sectionName = typeof raw === "object" && raw !== null && "section" in raw ? String(raw.section || "").trim() : "";
 
       const fieldObj = { key, label, val };
-
       const l = label.toLowerCase();
-      if (l.includes("price") || l.includes("mrp")) {
-        sections["Pricing"].push(fieldObj);
-      } else if (l.includes("gst") || l.includes("hsn") || l.includes("weight") || l.includes("sku") || l.includes("style") || l.includes("name") || l.includes("size")) {
-        sections["Specifications"].push(fieldObj);
-      } else if (sectionName && (sectionName.toLowerCase().includes("detail") || sectionName.toLowerCase().includes("attribute"))) {
-        sections["Attributes"].push(fieldObj);
-      } else {
-        sections["Other Attributes"].push(fieldObj);
+
+      let bucket = sectionName;
+      if (!bucket || bucket === "General Details") {
+        if (l.includes("price") || l.includes("mrp")) {
+          bucket = "Pricing";
+        } else if (l.includes("gst") || l.includes("hsn") || l.includes("weight") || l.includes("sku") || l.includes("style") || l.includes("name") || l.includes("size")) {
+          bucket = "Specifications";
+        } else {
+          bucket = "Other Attributes";
+        }
       }
+
+      if (!sections[bucket]) sections[bucket] = [];
+      sections[bucket].push(fieldObj);
     }
 
     let html = "";

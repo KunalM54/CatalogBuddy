@@ -56,7 +56,7 @@ window.MeeshoFieldMapper = (() => {
   }
 
   /**
-   * Detect enclosing section heading (e.g. "Product, Size and Inventory", "Product Details")
+   * Detect enclosing section heading (e.g. "Product, Size and Inventory", "Other Attributes")
    */
   function detectSectionName(element) {
     let current = element;
@@ -70,11 +70,57 @@ window.MeeshoFieldMapper = (() => {
         if (heading && heading.textContent.trim().length > 2 && heading.textContent.trim().length < 60) {
           return cleanLabel(heading.textContent.trim());
         }
+
+        // Handle Meesho v3 section dividers where heading is a short <p>/<div>/<span> without heading classes
+        if (!prev.querySelector("input, select, textarea, [role='combobox'], [aria-haspopup='listbox']")) {
+          const rawTxt = prev.textContent.trim();
+          if (rawTxt.length >= 3 && rawTxt.length <= 45) {
+            const style = window.getComputedStyle(prev);
+            const fontWeight = parseInt(style.fontWeight, 10) || 400;
+            const fontSize = parseFloat(style.fontSize) || 14;
+            if (fontWeight >= 600 || fontSize >= 16) {
+              return cleanLabel(rawTxt);
+            }
+          }
+        }
+
         prev = prev.previousElementSibling;
       }
       current = current.parentElement;
     }
     return "General Details";
+  }
+
+  /**
+   * Helper: extract clean candidate label text from a DOM node that shouldn't contain form controls
+   */
+  function extractCleanTextFromLabelNode(node) {
+    if (!node) return "";
+    // Clone or read text excluding character counters (e.g., "0/1400") and info icons
+    const raw = (node.innerText || node.textContent || "")
+      .replace(/\b\d+\s*\/\s*\d+\b/g, "")
+      .trim();
+    const cleaned = cleanLabel(raw);
+    if (!cleaned || cleaned.length < 2 || cleaned.length > 65) return "";
+    if (["select", "choose", "save", "submit", "clear", "cancel", "apply", "done", "ok", "search", "not required"].includes(cleaned.toLowerCase())) {
+      return "";
+    }
+    return cleaned;
+  }
+
+  /**
+   * Check whether a container holds at most one logical field control
+   */
+  function hasSingleFieldControl(container, targetEl) {
+    if (!container) return false;
+    const controls = Array.from(container.querySelectorAll(
+      "input:not([type='hidden']), textarea, select, [role='combobox'], [aria-haspopup='listbox']"
+    )).filter(c => {
+      if (c === targetEl || targetEl.contains(c) || c.contains(targetEl)) return false;
+      const r = c.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    return controls.length === 0;
   }
 
   /**
@@ -131,26 +177,46 @@ window.MeeshoFieldMapper = (() => {
     // 4. Preceding sibling label (direct)
     let prev = element.previousElementSibling;
     while (prev) {
-      const text = prev.textContent.trim();
-      if (text && text.length >= 2 && text.length <= 60 && (prev.tagName === "LABEL" || String(prev.className).toLowerCase().includes("label"))) {
-        return cleanLabel(text);
+      if (!prev.querySelector("input, select, textarea")) {
+        const isExplicitLabel = prev.tagName === "LABEL" || String(prev.className).toLowerCase().includes("label");
+        const candidate = extractCleanTextFromLabelNode(prev);
+        if (candidate && (isExplicitLabel || prev.tagName === "SPAN" || prev.tagName === "P" || prev.tagName === "DIV")) {
+          return candidate;
+        }
       }
       prev = prev.previousElementSibling;
     }
 
-    // 5. Parent's preceding sibling label (typical React form layout: <label>...</label><div input-wrapper><input/></div>)
-    if (element.parentElement) {
-      let pPrev = element.parentElement.previousElementSibling;
+    // 5. Walk up up to 4 ancestor wrappers (for React/MUI/Emotion horizontal & vertical field rows)
+    let walker = element.parentElement;
+    for (let depth = 0; depth < 4 && walker && walker !== document.body; depth++) {
+      // 5a. Preceding sibling of current wrapper (e.g., <div labelCol>Brand</div><div inputCol>...</div>)
+      let pPrev = walker.previousElementSibling;
       while (pPrev) {
-        const text = pPrev.textContent.trim();
-        if (text && text.length >= 2 && text.length <= 60 && (pPrev.tagName === "LABEL" || String(pPrev.className).toLowerCase().includes("label"))) {
-          return cleanLabel(text);
+        if (!pPrev.querySelector("input:not([type='hidden']), select, textarea, [role='combobox'], [aria-haspopup='listbox']")) {
+          const candidate = extractCleanTextFromLabelNode(pPrev);
+          if (candidate) return candidate;
         }
         pPrev = pPrev.previousElementSibling;
       }
+
+      // 5b. Check if this wrapper itself is a single-field row/group containing a label node
+      if (hasSingleFieldControl(walker, element)) {
+        const explicitLabels = walker.querySelectorAll(
+          "label, [class*='label' i]:not([class*='icon' i]), p, span"
+        );
+        for (const cl of explicitLabels) {
+          if (cl === element || cl.contains(element) || element.contains(cl)) continue;
+          if (cl.closest("button, [role='option'], [role='listbox']")) continue;
+          const candidate = extractCleanTextFromLabelNode(cl);
+          if (candidate) return candidate;
+        }
+      }
+
+      walker = walker.parentElement;
     }
 
-    // 6. Form row / Grid container label search (scoped strictly to form-group wrappers, NOT generic div)
+    // 6. Form row / Grid container label search (scoped strictly to form-group wrappers)
     const container = element.closest(
       "[class*='formGroup'], [class*='FormGroup'], [class*='form-group'], [class*='form-item'], [class*='form-field'], [class*='field-wrapper'], [class*='control-wrapper']"
     );
@@ -162,10 +228,8 @@ window.MeeshoFieldMapper = (() => {
 
       for (const cl of candidateLabels) {
         if (cl === element || cl.contains(element) || element.contains(cl)) continue;
-        const text = cl.textContent.trim();
-        if (text && text.length >= 2 && text.length <= 60 && !["select", "save", "submit", "clear", "cancel"].includes(text.toLowerCase())) {
-          return cleanLabel(text);
-        }
+        const candidate = extractCleanTextFromLabelNode(cl);
+        if (candidate) return candidate;
       }
     }
 
@@ -208,9 +272,14 @@ window.MeeshoFieldMapper = (() => {
   function isCustomDropdown(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return false;
+    if (el.closest("[role='listbox'], [role='menu'], [role='option']")) return false;
 
     const role = el.getAttribute("role");
-    if (role === "combobox" || role === "listbox") return true;
+    const hasPopup = el.getAttribute("aria-haspopup");
+    if (role === "combobox" || role === "listbox" || hasPopup === "listbox" || hasPopup === "true") {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 40 && rect.height > 18 && rect.height < 120;
+    }
 
     const className = String(el.className || "").toLowerCase();
     const isDropdownClass = className.includes("select") ||
@@ -222,7 +291,7 @@ window.MeeshoFieldMapper = (() => {
     const hasArrow = Array.from(el.querySelectorAll("svg, i, span")).some(isDropdownArrowIcon);
     const isSelectPlaceholder = text.startsWith("Select") || text === "Choose" || text.endsWith("Select");
 
-    if ((isDropdownClass || hasArrow || isSelectPlaceholder) && text.length < 80) {
+    if ((isDropdownClass || hasArrow || isSelectPlaceholder) && text.length < 120) {
       const rect = el.getBoundingClientRect();
       if (rect.width > 50 && rect.height > 20 && rect.height < 100) {
         return true;
@@ -233,11 +302,29 @@ window.MeeshoFieldMapper = (() => {
   }
 
   /**
-   * Scan page and return ALL listing fields (inputs, selects, textareas, custom dropdowns)
+   * Check whether a container holds an already-visited visible standard input/select/textarea
+   */
+  function containsVisitedVisibleControl(el, visitedElements) {
+    const innerControls = Array.from(el.querySelectorAll("input:not([type='hidden']), select, textarea"));
+    for (const ctrl of innerControls) {
+      if (visitedElements.has(ctrl)) return true;
+      const rect = ctrl.getBoundingClientRect();
+      const style = window.getComputedStyle(ctrl);
+      // Ignore 0x0 / opacity:0 / aria-hidden native inputs that MUI/rc-select embed inside custom dropdowns
+      if (rect.width > 10 && rect.height > 10 && style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Scan page and return ALL listing fields (inputs, selects, textareas, radio groups, custom dropdowns)
    */
   function getAllListingFields(root = document) {
     const fields = [];
     const visitedElements = new Set();
+    const radioGroups = new Map();
 
     // 1. All standard inputs, textareas, selects
     const standardInputs = Array.from(root.querySelectorAll(
@@ -249,7 +336,34 @@ window.MeeshoFieldMapper = (() => {
 
       const rect = el.getBoundingClientRect();
       const style = window.getComputedStyle(el);
-      if (style.display === "none" || style.visibility === "hidden" || rect.width === 0 || rect.height === 0) {
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0" || rect.width <= 2 || rect.height <= 2) {
+        continue;
+      }
+
+      // Group radio buttons by name (or closest radiogroup/row) into one logical field
+      if (el.tagName === "INPUT" && (el.type || "").toLowerCase() === "radio") {
+        visitedElements.add(el);
+        const groupKey = el.name
+          ? `name:${el.name}`
+          : `dom:${(el.closest("[role='radiogroup'], [class*='radio' i], [class*='row' i]") || el.parentElement)?.tagName || "grp"}`;
+
+        if (!radioGroups.has(groupKey)) {
+          const groupContainer = el.closest("[role='radiogroup']") || el.parentElement?.parentElement || el.parentElement || el;
+          const rawLabel = extractLabel(groupContainer) || extractLabel(el);
+          const humanLabel = rawLabel || el.name || "Option";
+          radioGroups.set(groupKey, {
+            element: el,
+            radioElements: [el],
+            isCustomDropdown: false,
+            isDropdown: false,
+            type: "radio-group",
+            label: humanLabel,
+            key: labelToKey(humanLabel),
+            section: detectSectionName(el)
+          });
+        } else {
+          radioGroups.get(groupKey).radioElements.push(el);
+        }
         continue;
       }
 
@@ -264,7 +378,7 @@ window.MeeshoFieldMapper = (() => {
         el.getAttribute("role") === "combobox" ||
         el.readOnly ||
         (el.placeholder && el.placeholder.toLowerCase().startsWith("select")) ||
-        !!el.closest("[role='combobox'], [class*='select' i]:not([class*='selected']), [class*='dropdown' i], [class*='picker' i]") ||
+        !!el.closest("[role='combobox'], [aria-haspopup='listbox'], [class*='select' i]:not([class*='selected']), [class*='dropdown' i], [class*='picker' i]") ||
         hasDirectArrow;
 
       fields.push({
@@ -278,16 +392,27 @@ window.MeeshoFieldMapper = (() => {
       });
     }
 
-    // 2. Scan for custom React/Meesho dropdowns
+    for (const rg of radioGroups.values()) {
+      fields.push(rg);
+    }
+
+    // 2. Scan for custom React/MUI/Meesho dropdowns (including hashed Emotion/MUI triggers)
     const potentialDropdowns = Array.from(root.querySelectorAll(
-      "[role='combobox'], [class*='select' i], [class*='dropdown' i], [class*='Select'], [class*='Dropdown']"
+      "[role='combobox'], [aria-haspopup='listbox'], [role='button'][aria-expanded], [class*='select' i], [class*='dropdown' i], [class*='Select'], [class*='Dropdown'], [tabindex='0']"
     ));
 
     for (const el of potentialDropdowns) {
       if (visitedElements.has(el)) continue;
       if (el.closest("#meesho-autolisting-host") || el.closest(".meesho-autolisting-ignore")) continue;
+      if (el.tagName === "BUTTON" && !el.getAttribute("aria-haspopup")) continue;
 
-      if (el.querySelector("input, select, textarea")) {
+      // Skip if an already-visited visible input/select/textarea is inside (avoid double-counting)
+      if (containsVisitedVisibleControl(el, visitedElements)) {
+        continue;
+      }
+
+      // Skip if a child or parent custom dropdown was already added
+      if (Array.from(visitedElements).some(v => v.contains(el) || el.contains(v))) {
         continue;
       }
 
