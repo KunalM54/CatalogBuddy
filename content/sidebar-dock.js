@@ -8,6 +8,7 @@ window.MeeshoSidebar = (() => {
   let isOpen = false;
   let profilesList = [];
   let currentProfileId = null;
+  let lastStatus = { text: "", type: "idle" };
 
   // Purge any legacy floating elements
   function purgeLegacyFloatingElements() {
@@ -76,7 +77,6 @@ window.MeeshoSidebar = (() => {
     if (sidebarHost) sidebarHost.remove();
 
     const activeProfile = getActiveProfile();
-    const fields = activeProfile?.fields || {};
 
     sidebarHost = document.createElement("div");
     sidebarHost.id = "meesho-autolisting-host";
@@ -161,112 +161,12 @@ window.MeeshoSidebar = (() => {
           <span class="status-box-tag">Status</span>
           <span class="status-text"></span>
         </div>
-
-        <!-- Unified Fields Editor -->
-        <div class="meesho-sb-fields-container">
-          <div class="meesho-sb-section-header">
-            <span class="header-tag">Listing Attributes</span>
-            <button id="meesho-sb-add-field-btn" class="meesho-text-link">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-              <span>Add Field</span>
-            </button>
-          </div>
-
-          <div id="meesho-sb-fields-list" class="meesho-sb-fields-list">
-            ${renderFieldsListHtml(fields)}
-          </div>
-        </div>
-
-        <!-- Sidebar Footer -->
-        <div class="meesho-sb-footer">
-          <button id="meesho-sb-save-fields-btn" class="meesho-btn-save-profile" ${!activeProfile ? "disabled" : ""}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-              <polyline points="17 21 17 13 7 13 7 21"></polyline>
-              <polyline points="7 3 7 8 15 8"></polyline>
-            </svg>
-            <span>Save Profile Changes</span>
-          </button>
-        </div>
       </aside>
     `;
 
     document.body.appendChild(sidebarHost);
     bindEvents();
-  }
-
-  function renderFieldsListHtml(fields) {
-    const entries = Object.entries(fields);
-    if (entries.length === 0) {
-      return `
-        <div class="meesho-empty-fields-state">
-          <p class="empty-title">No fields saved in this profile</p>
-          <p class="empty-desc">Open a catalog page and click "Capture Page Fields" to automatically extract attributes.</p>
-        </div>
-      `;
-    }
-
-    const sections = {};
-
-    for (const [key, raw] of entries) {
-      const val = typeof raw === "object" && raw !== null && "value" in raw ? raw.value : raw;
-      const label = typeof raw === "object" && raw !== null && "label" in raw ? raw.label : key.replace(/_/g, " ");
-      const sectionName = typeof raw === "object" && raw !== null && "section" in raw ? String(raw.section || "").trim() : "";
-
-      const fieldObj = { key, label, val };
-      const l = label.toLowerCase();
-
-      let bucket = sectionName;
-      if (!bucket || bucket === "General Details") {
-        if (l.includes("price") || l.includes("mrp") || l.includes("inventory")) {
-          bucket = "Pricing";
-        } else if (l.includes("gst") || l.includes("hsn") || l.includes("weight") || l.includes("sku") || l.includes("style") || l.includes("name") || l.includes("size")) {
-          bucket = "Specifications";
-        } else {
-          bucket = "Other Attributes";
-        }
-      }
-
-      if (!sections[bucket]) sections[bucket] = [];
-      sections[bucket].push(fieldObj);
-    }
-
-    let html = "";
-    for (const [secTitle, list] of Object.entries(sections)) {
-      if (list.length === 0) continue;
-      html += `
-        <div class="meesho-field-group">
-          <div class="meesho-group-title">${escapeHtml(secTitle)}</div>
-          ${list.map(f => `
-            <div class="meesho-field-row" data-field-key="${escapeHtml(f.key)}">
-              <div class="field-label-wrap">
-                <span class="field-label-text">${escapeHtml(f.label)}</span>
-                <div class="field-label-actions">
-                  <button class="btn-edit-row" title="Edit attribute name" type="button" aria-label="Edit Field Name">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                    </svg>
-                  </button>
-                  <button class="btn-remove-row" title="Remove Field" type="button" aria-label="Remove Field">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="3 6 5 6 21 6"></polyline>
-                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <input type="text" class="field-val-input" value="${escapeHtml(f.val)}" placeholder="Enter ${escapeHtml(f.label)}">
-            </div>
-          `).join("")}
-        </div>
-      `;
-    }
-
-    return html;
+    applyStatusToDom();
   }
 
   function bindEvents() {
@@ -275,8 +175,6 @@ window.MeeshoSidebar = (() => {
     const newProfileBtn = sidebarHost.querySelector("#meesho-sb-btn-new-profile");
     const autofillBtn = sidebarHost.querySelector("#meesho-sb-btn-autofill");
     const captureBtn = sidebarHost.querySelector("#meesho-sb-btn-capture");
-    const saveFieldsBtn = sidebarHost.querySelector("#meesho-sb-save-fields-btn");
-    const addFieldBtn = sidebarHost.querySelector("#meesho-sb-add-field-btn");
     const managerBtn = sidebarHost.querySelector("#meesho-sb-btn-manager");
 
     // Close button
@@ -321,7 +219,7 @@ window.MeeshoSidebar = (() => {
       currentProfileId = newP.id;
       try {
         await chrome.storage.local.set({ profiles: profilesList, activeProfileId: currentProfileId });
-        render();
+        updateProfiles(profilesList, currentProfileId);
         setStatus(`Created profile "${newP.name}".`, "success");
       } catch (err) {
         handleContextInvalidated();
@@ -427,7 +325,7 @@ window.MeeshoSidebar = (() => {
 
         try {
           await chrome.storage.local.set({ profiles: profilesList, activeProfileId: profile.id });
-          render();
+          updateProfiles(profilesList, profile.id);
           setStatus(`Captured ${captureResult.totalDetected} fields into "${profile.name}".`, "success");
         } catch (err) {
           handleContextInvalidated();
@@ -435,102 +333,6 @@ window.MeeshoSidebar = (() => {
       } else {
         setStatus("No listing form fields found on this page.", "warning");
       }
-    });
-
-    // Add field inline
-    addFieldBtn?.addEventListener("click", () => {
-      const label = prompt("Enter field label (e.g. Care Instructions, Color):");
-      if (!label || !label.trim()) return;
-
-      const key = window.MeeshoFieldMapper.labelToKey(label);
-      const profile = getActiveProfile();
-      if (!profile) return;
-
-      if (!profile.fields) profile.fields = {};
-      profile.fields[key] = {
-        key,
-        label: label.trim(),
-        value: "",
-        section: "Custom Attributes"
-      };
-
-      render();
-    });
-
-    // Save Profile Changes from inline editor
-    saveFieldsBtn?.addEventListener("click", async () => {
-      if (!isExtensionValid()) {
-        handleContextInvalidated();
-        return;
-      }
-      const profile = getActiveProfile();
-      if (!profile) return;
-
-      const rows = sidebarHost.querySelectorAll(".meesho-field-row");
-      rows.forEach(row => {
-        const key = row.getAttribute("data-field-key");
-        const valInput = row.querySelector(".field-val-input");
-        if (key && valInput && profile.fields[key]) {
-          if (typeof profile.fields[key] === "object") {
-            profile.fields[key].value = valInput.value.trim();
-          } else {
-            profile.fields[key] = valInput.value.trim();
-          }
-        }
-      });
-
-      profile.updatedAt = new Date().toISOString();
-      const idx = profilesList.findIndex(p => p.id === profile.id);
-      if (idx !== -1) profilesList[idx] = profile;
-
-      try {
-        await chrome.storage.local.set({ profiles: profilesList });
-        setStatus("Profile saved successfully.", "success");
-      } catch (err) {
-        handleContextInvalidated();
-      }
-    });
-
-    // Row edit buttons (opens Chrome prompt popup)
-    sidebarHost.querySelectorAll(".btn-edit-row").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        const row = e.target.closest(".meesho-field-row");
-        const key = row?.getAttribute("data-field-key");
-        const labelSpan = row?.querySelector(".field-label-text");
-        const valInput = row?.querySelector(".field-val-input");
-        const oldName = labelSpan?.textContent?.trim() || "";
-        const newName = prompt("Edit attribute name:", oldName);
-        if (newName === null) {
-          // Cancel clicked: keep old name
-          return;
-        }
-        const trimmed = newName.trim();
-        if (trimmed) {
-          if (labelSpan) labelSpan.textContent = trimmed;
-          if (valInput) valInput.placeholder = `Enter ${trimmed}`;
-          const profile = getActiveProfile();
-          if (profile && profile.fields && key) {
-            if (typeof profile.fields[key] === "object" && profile.fields[key] !== null) {
-              profile.fields[key].label = trimmed;
-            } else {
-              profile.fields[key] = { label: trimmed, value: profile.fields[key] };
-            }
-          }
-        }
-      });
-    });
-
-    // Row remove buttons
-    sidebarHost.querySelectorAll(".btn-remove-row").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        const row = e.target.closest(".meesho-field-row");
-        const key = row?.getAttribute("data-field-key");
-        const profile = getActiveProfile();
-        if (profile && profile.fields && key) {
-          delete profile.fields[key];
-          row.remove();
-        }
-      });
     });
 
     // Full Profile Manager
@@ -552,29 +354,36 @@ window.MeeshoSidebar = (() => {
   }
 
   let statusTimeout = null;
-  function setStatus(text, type = "idle") {
+  function applyStatusToDom() {
     const box = sidebarHost?.querySelector("#meesho-sb-status");
     if (!box) return;
-    if (statusTimeout) {
-      clearTimeout(statusTimeout);
-      statusTimeout = null;
-    }
-    if (!text || type === "idle") {
+    if (!lastStatus.text || lastStatus.type === "idle") {
       box.className = "meesho-status-box idle";
       const textEl = box.querySelector(".status-text");
       if (textEl) textEl.textContent = "";
       return;
     }
-    box.className = `meesho-status-box ${type}`;
+    box.className = `meesho-status-box ${lastStatus.type}`;
     const textEl = box.querySelector(".status-text");
     if (textEl) {
-      textEl.textContent = text;
+      textEl.textContent = lastStatus.text;
     } else {
-      box.textContent = text;
+      box.textContent = lastStatus.text;
     }
-    if (type === "success" || type === "warning") {
+  }
+
+  function setStatus(text, type = "idle") {
+    if (statusTimeout) {
+      clearTimeout(statusTimeout);
+      statusTimeout = null;
+    }
+    lastStatus = { text: text || "", type: text ? type : "idle" };
+    applyStatusToDom();
+
+    if (lastStatus.type === "success" || lastStatus.type === "warning") {
       statusTimeout = setTimeout(() => {
-        if (box) box.className = "meesho-status-box idle";
+        lastStatus = { text: "", type: "idle" };
+        applyStatusToDom();
       }, 4000);
     }
   }
@@ -582,6 +391,27 @@ window.MeeshoSidebar = (() => {
   function updateProfiles(newProfiles, newActiveId) {
     profilesList = newProfiles;
     if (newActiveId) currentProfileId = newActiveId;
+
+    // Update profile dropdown & count in place so active status banner never flashes/disappears
+    const select = sidebarHost?.querySelector("#meesho-sb-profile-select");
+    const countPill = sidebarHost?.querySelector("#meesho-sb-profile-count");
+    const autofillBtn = sidebarHost?.querySelector("#meesho-sb-btn-autofill");
+    if (select) {
+      select.innerHTML =
+        (profilesList.length === 0 ? `<option value="">No profiles yet (click + to create)</option>` : "") +
+        profilesList.map(p => `
+          <option value="${p.id}" ${p.id === currentProfileId ? "selected" : ""}>
+            ${escapeHtml(p.name)} (${escapeHtml(p.category || "General")})
+          </option>
+        `).join("");
+      if (countPill) {
+        countPill.textContent = `${profilesList.length} ${profilesList.length === 1 ? "Profile" : "Profiles"}`;
+      }
+      if (autofillBtn) {
+        autofillBtn.disabled = !getActiveProfile();
+      }
+      return;
+    }
     render();
   }
 
