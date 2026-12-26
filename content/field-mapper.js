@@ -123,27 +123,353 @@ window.MeeshoFieldMapper = (() => {
     return controls.length === 0;
   }
 
+  const PRICING_HEADER_MATCHERS = [
+    { regex: /\bmeesho\s*price\b/i, label: "Meesho Price", key: "meesho_price" },
+    { regex: /wrong\s*[\/&,\-\s]*defective|defective\s*returns?\s*price|wrong\s*returns?\s*price|\breturns?\s*price\b/i, label: "Wrong/Defective Returns Price", key: "wrong_defective_returns_price" },
+    { regex: /\bmrp\b|maximum\s*retail\s*price/i, label: "MRP", key: "mrp" },
+    { regex: /\binventory\b/i, label: "Inventory", key: "inventory" },
+    { regex: /\bsku\s*id\b|^sku$/i, label: "SKU ID", key: "sku_id" },
+    { regex: /^size$/i, label: "Size", key: "size" }
+  ];
+
+  const PRICING_KEYS = new Set([
+    "meesho_price",
+    "wrong_return_price",
+    "wrong_defective_returns_price",
+    "wrong_defective_return_price",
+    "mrp",
+    "inventory",
+    "sku_id"
+  ]);
+
+  function matchPricingHeaderText(rawText) {
+    if (!rawText) return null;
+    const cleaned = cleanLabel(String(rawText)).replace(/\s+/g, " ").trim();
+    if (!cleaned || cleaned.length > 48) return null;
+    // Exclude checkboxes/helper sentences like "Copy price details to all sizes"
+    if (/copy\s+price/i.test(cleaned)) return null;
+    for (const m of PRICING_HEADER_MATCHERS) {
+      if (m.regex.test(cleaned)) return m;
+    }
+    return null;
+  }
+
+  /**
+   * Robustly detect which Meesho Pricing & Inventory table column an input belongs to.
+   * Works across semantic <table>, MUI MuiTableCell-root (without trapping on cell/row),
+   * split sticky header/body containers, hashed Emotion classes, and horizontal scroll.
+   */
+  function detectMeeshoPricingColumn(element) {
+    if (!element || element.tagName !== "INPUT") return null;
+    const inputType = (element.type || "text").toLowerCase();
+    if (inputType === "checkbox" || inputType === "radio" || inputType === "hidden" || inputType === "file" || inputType === "submit" || inputType === "button") {
+      return null;
+    }
+
+    // Reject dropdown/select inputs immediately (never match Care Instructions, Closure Type, Color, Filling Material, etc.)
+    const placeholder = (element.placeholder || "").trim().toLowerCase();
+    if (
+      element.readOnly ||
+      element.getAttribute("role") === "combobox" ||
+      placeholder === "select" ||
+      placeholder.startsWith("select ") ||
+      placeholder === "choose"
+    ) {
+      return null;
+    }
+
+    const elRect = element.getBoundingClientRect();
+    if (elRect.width <= 0 || elRect.height <= 0) return null;
+    const elCenterX = elRect.left + elRect.width / 2;
+
+    // 1. Walk up to find the nearest container enclosing the pricing table headers
+    //    AND verify this input sits in a multi-column table row (>= 3 inputs on the same Y line).
+    let pricingContainer = null;
+    let hasMultiColRow = false;
+    let walker = element.parentElement;
+    for (let depth = 0; depth < 10 && walker && walker !== document.body; depth++) {
+      if (!hasMultiColRow) {
+        const sameRowInputs = Array.from(walker.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='submit']):not([type='button'])"))
+          .filter(inp => {
+            const r = inp.getBoundingClientRect();
+            return r.width > 10 && r.height > 10 && Math.abs(r.top - elRect.top) < 24;
+          });
+        if (sameRowInputs.length >= 3) {
+          hasMultiColRow = true;
+        }
+      }
+
+      const txt = (walker.textContent || "");
+      const hasMeeshoPrice = /meesho\s*price/i.test(txt);
+      const hasMrp = /\bmrp\b/i.test(txt);
+      const hasInventory = /\binventory\b/i.test(txt);
+      const hasWrongReturn = /wrong\s*[\/&,\-\s]*defective|returns?\s*price/i.test(txt);
+      const hitCount = (hasMeeshoPrice ? 1 : 0) + (hasMrp ? 1 : 0) + (hasInventory ? 1 : 0) + (hasWrongReturn ? 1 : 0);
+
+      if (hitCount >= 2) {
+        // Must actually be in a >= 3 column pricing row (rejects 2-column "Product Details" rows right below the table!)
+        if (!hasMultiColRow) return null;
+        pricingContainer = walker;
+        break;
+      }
+      if (walker.tagName === "FORM") break;
+      walker = walker.parentElement;
+    }
+
+    if (!pricingContainer || !hasMultiColRow) return null;
+
+    // 2. Collect innermost header nodes matching known Meesho pricing columns above this input
+    const allNodes = Array.from(pricingContainer.querySelectorAll("th, [role='columnheader'], td, span, p, div, label, h1, h2, h3, h4, h5, h6"));
+    const sectionDividerRects = allNodes
+      .filter(n => {
+        if (n.querySelector("input, select, textarea")) return false;
+        const t = (n.innerText || n.textContent || "").trim().toLowerCase();
+        return t === "product details" || t === "other attributes" || t === "manufacturer details";
+      })
+      .map(n => n.getBoundingClientRect())
+      .filter(r => r.width > 0 && r.height > 0);
+
+    const headerCandidates = [];
+    for (const node of allNodes) {
+      if (node === element || node.contains(element) || element.contains(node)) continue;
+      if (node.querySelector("input, select, textarea")) continue;
+      const nr = node.getBoundingClientRect();
+      if (nr.width <= 0 || nr.height <= 0 || nr.height > 90) continue;
+      // Must be vertically above the input (not a label on the same row or below)
+      if (nr.bottom > elRect.top + 14) continue;
+      // Keep within reasonable table header distance
+      if (elRect.top - nr.bottom > 600) continue;
+      // Never match a header if a section heading (like "Product Details") sits between the header and this input
+      const crossedSection = sectionDividerRects.some(sr => sr.top >= nr.bottom - 4 && sr.bottom <= elRect.top + 4);
+      if (crossedSection) continue;
+      const match = matchPricingHeaderText(node.innerText || node.textContent || "");
+      if (!match) continue;
+      // Prefer innermost node for the same text
+      const hasMatchingChild = Array.from(node.children).some(ch => {
+        if (ch.querySelector("input, select, textarea")) return false;
+        const cr = ch.getBoundingClientRect();
+        if (cr.width <= 0 || cr.height <= 0) return false;
+        return !!matchPricingHeaderText(ch.innerText || ch.textContent || "");
+      });
+      if (hasMatchingChild) continue;
+      headerCandidates.push({ node, rect: nr, match, area: nr.width * nr.height });
+    }
+
+    if (headerCandidates.length < 2) return null;
+
+    // 3. Match by horizontal X-overlap / center-X distance (immune to split thead/tbody & sticky cols)
+    let best = null;
+    let bestScore = -Infinity;
+    for (const hc of headerCandidates) {
+      const hr = hc.rect;
+      // Use the header cell wrapper rect if the text node itself is narrow inside a wider <th>/<div>
+      const cellAncestor = hc.node.closest("th, [role='columnheader']") ||
+        (hc.node.parentElement && hc.node.parentElement.getBoundingClientRect().width <= Math.max(elRect.width * 2.2, 260) &&
+         hc.node.parentElement.getBoundingClientRect().height <= 90 &&
+         !hc.node.parentElement.querySelector("input, select, textarea")
+          ? hc.node.parentElement
+          : hc.node);
+      const cr = cellAncestor.getBoundingClientRect();
+      const refRect = (cr.width > hr.width && cr.width <= Math.max(elRect.width * 2.2, 260)) ? cr : hr;
+
+      const overlap = Math.min(elRect.right, refRect.right) - Math.max(elRect.left, refRect.left);
+      const hCenterX = refRect.left + refRect.width / 2;
+      const centerDist = Math.abs(elCenterX - hCenterX);
+      const distY = Math.max(0, elRect.top - refRect.bottom);
+
+      // Must overlap horizontally or have center within the header column tolerance
+      if (overlap <= -10 && centerDist > Math.max(elRect.width * 0.6, refRect.width * 0.6)) continue;
+
+      // Score favors high horizontal overlap, then small center distance, then closer Y row
+      const score = (overlap > 0 ? overlap * 4 : -centerDist * 2) - centerDist - distY * 0.15;
+      if (score > bestScore) {
+        bestScore = score;
+        best = hc;
+      }
+    }
+
+    if (best) return best.match;
+
+    // 4. Semantic <td>/<th> cellIndex fallback (respecting colSpan) inside real <table>
+    const table = element.closest("table");
+    const cell = element.closest("td, th");
+    const row = cell ? cell.closest("tr") : null;
+    if (table && cell && row) {
+      const cells = Array.from(row.children).filter(c => c.tagName === "TD" || c.tagName === "TH");
+      const targetCol = cells.reduce((acc, c) => {
+        if (acc.found) return acc;
+        if (c === cell) return { col: acc.col, found: true };
+        return { col: acc.col + (c.colSpan || 1), found: false };
+      }, { col: 0, found: false }).col;
+
+      const headerRows = Array.from(table.querySelectorAll("thead tr, tr"));
+      for (const hrEl of headerRows) {
+        if (hrEl === row) continue;
+        const hCells = Array.from(hrEl.children).filter(c => c.tagName === "TH" || c.tagName === "TD");
+        if (hCells.length < 3) continue;
+        let colCursor = 0;
+        for (const hcEl of hCells) {
+          const span = hcEl.colSpan || 1;
+          if (targetCol >= colCursor && targetCol < colCursor + span) {
+            const match = matchPricingHeaderText(hcEl.innerText || hcEl.textContent || "");
+            if (match) return match;
+            break;
+          }
+          colCursor += span;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Find enclosing table container without mistakenly trapping on cell/row/tbody classes like MuiTableCell-root
+   */
+  function findTableContainer(element) {
+    const semanticTable = element.closest("table, [role='table']");
+    if (semanticTable) return semanticTable;
+
+    let cur = element.parentElement;
+    for (let i = 0; i < 8 && cur && cur !== document.body; i++) {
+      const cls = String(cur.className || "").toLowerCase();
+      const isCellOrRow = /\b(cell|row|tbody|thead|tfoot|col|item|input|wrap)\b/.test(cls) ||
+        cls.includes("tablecell") || cls.includes("tablerow") || cls.includes("tablebody") || cls.includes("tablehead");
+      if (!isCellOrRow && (cls.includes("table") || cls.includes("grid"))) {
+        if (cur.querySelector("th, [role='columnheader'], thead, [class*='header' i]")) {
+          return cur;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
   /**
    * Extract label text for an element using multiple heuristics
    */
   function extractLabel(element) {
     if (!element) return "";
 
-    // 0. Table column header detection (for Pricing & Inventory table cells)
-    const cell = element.closest("td, [role='cell'], [class*='cell' i]");
-    if (cell) {
-      const row = cell.parentElement;
-      const cellIndex = Array.from(row.children).indexOf(cell);
-      const table = cell.closest("table, [role='table'], [class*='table' i], [class*='grid' i]");
-      if (table && cellIndex >= 0) {
-        const headerRow = table.querySelector("thead tr, tr:first-child, [role='row']:first-child, [class*='header' i]");
-        const headers = headerRow
-          ? Array.from(headerRow.children)
-          : Array.from(table.querySelectorAll("th, [role='columnheader']"));
-        if (headers[cellIndex]) {
-          const headerText = headers[cellIndex].textContent.trim();
+    // 00. Dedicated Meesho Pricing & Inventory table column detection
+    const pricingCol = detectMeeshoPricingColumn(element);
+    if (pricingCol) {
+      return pricingCol.label;
+    }
+
+    // 0. Table column header detection (for general table cells, avoiding MuiTableCell/row traps)
+    const table = findTableContainer(element);
+    if (table) {
+      // 0a. Match by horizontal X-coordinate alignment against column headers (immune to nested wrapper divs)
+      const elRect = element.getBoundingClientRect();
+      if (elRect.width > 0 && elRect.height > 0) {
+        const elCenterX = elRect.left + elRect.width / 2;
+        const headerContainer = table.querySelector("thead tr, [role='rowgroup']:first-child [role='row'], tr:first-child, [role='row']:first-child, [class*='thead' i], [class*='header' i]");
+        let headerCells = Array.from(table.querySelectorAll("th, [role='columnheader']"));
+        if (headerCells.length <= 1 && headerContainer) {
+          const rowCandidate = headerContainer.children.length === 1 && headerContainer.firstElementChild?.children.length > 1
+            ? headerContainer.firstElementChild
+            : headerContainer;
+          if (rowCandidate.children.length > 1) {
+            headerCells = Array.from(rowCandidate.children);
+          }
+        }
+
+        let bestHeader = null;
+        let bestOverlap = 0;
+        for (const h of headerCells) {
+          const hr = h.getBoundingClientRect();
+          if (hr.width <= 0 || hr.height <= 0) continue;
+          if (hr.bottom > elRect.top + 8) continue;
+          const overlap = Math.min(elRect.right, hr.right) - Math.max(elRect.left, hr.left);
+          if (overlap > bestOverlap || (elCenterX >= hr.left && elCenterX <= hr.right && overlap >= 0 && bestOverlap === 0)) {
+            bestOverlap = overlap;
+            bestHeader = h;
+          }
+        }
+        if (bestHeader) {
+          const headerText = (bestHeader.innerText || bestHeader.textContent || "").trim();
           if (headerText && headerText.length >= 2 && headerText.length <= 60) {
             return cleanLabel(headerText);
+          }
+        }
+      }
+
+      // 0b. Fallback to DOM cellIndex ONLY for semantic <td>/<tr> or [role='cell']/[role='row'] tables
+      const cell = element.closest("td, [role='cell']");
+      const row = cell ? cell.closest("tr, [role='row']") : null;
+      if (cell && row) {
+        const cellIndex = Array.from(row.children).indexOf(cell);
+        if (cellIndex >= 0) {
+          const headerRow = table.querySelector("thead tr, tr:first-child, [role='row']:first-child");
+          const headers = headerRow && headerRow.children.length > 1
+            ? Array.from(headerRow.children)
+            : Array.from(table.querySelectorAll("th, [role='columnheader']"));
+          if (headers[cellIndex]) {
+            const headerText = headers[cellIndex].textContent.trim();
+            if (headerText && headerText.length >= 2 && headerText.length <= 60) {
+              return cleanLabel(headerText);
+            }
+          }
+        }
+      }
+    }
+
+    // 0c. Geometry-based multi-column row header detection (for hashed Emotion/MUI div tables with no <table>/<th>)
+    {
+      const elRect = element.getBoundingClientRect();
+      if (elRect.width > 0 && elRect.height > 0) {
+        const elCenterX = elRect.left + elRect.width / 2;
+        let rowAncestor = element.parentElement;
+        let multiColContainer = null;
+
+        for (let depth = 0; depth < 6 && rowAncestor && rowAncestor !== document.body; depth++) {
+          const siblingInputs = Array.from(rowAncestor.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio']), select, textarea"))
+            .filter(inp => {
+              const r = inp.getBoundingClientRect();
+              return r.width > 10 && r.height > 10 && Math.abs(r.top - elRect.top) < 20;
+            });
+          if (siblingInputs.length >= 3) {
+            multiColContainer = rowAncestor;
+            break;
+          }
+          rowAncestor = rowAncestor.parentElement;
+        }
+
+        if (multiColContainer) {
+          // Walk up up to 6 levels in case the header row is in a sibling wrapper of the body row
+          let searchRoot = multiColContainer;
+          for (let up = 0; up < 6 && searchRoot && searchRoot !== document.body; up++) {
+            const candidates = Array.from(searchRoot.querySelectorAll("th, [role='columnheader'], td, span, p, div, label, h1, h2, h3, h4, h5, h6"))
+              .filter(node => {
+                if (node === element || node.contains(element) || element.contains(node)) return false;
+                if (node.querySelector("input, select, textarea")) return false;
+                const nr = node.getBoundingClientRect();
+                if (nr.width <= 0 || nr.height <= 0 || nr.height > 80) return false;
+                if (nr.width > Math.max(elRect.width * 2.5, 280)) return false;
+                if (nr.bottom > elRect.top + 8 || (elRect.top - nr.bottom) > 160) return false;
+                const horizOverlap = Math.min(elRect.right, nr.right) - Math.max(elRect.left, nr.left);
+                return horizOverlap > 0 || (elCenterX >= nr.left - 12 && elCenterX <= nr.right + 12);
+              });
+
+            if (candidates.length > 0) {
+              // Pick the closest header vertically above the input, preferring higher horizontal overlap and innermost node
+              candidates.sort((a, b) => {
+                const ar = a.getBoundingClientRect();
+                const br = b.getBoundingClientRect();
+                const distDiff = (elRect.top - ar.bottom) - (elRect.top - br.bottom);
+                if (Math.abs(distDiff) > 8) return distDiff;
+                const aOverlap = Math.min(elRect.right, ar.right) - Math.max(elRect.left, ar.left);
+                const bOverlap = Math.min(elRect.right, br.right) - Math.max(elRect.left, br.left);
+                if (Math.abs(bOverlap - aOverlap) > 12) return bOverlap - aOverlap;
+                return (ar.width * ar.height) - (br.width * br.height);
+              });
+              for (const c of candidates) {
+                const txt = extractCleanTextFromLabelNode(c);
+                if (txt) return txt;
+              }
+            }
+            searchRoot = searchRoot.parentElement;
           }
         }
       }
@@ -368,18 +694,26 @@ window.MeeshoFieldMapper = (() => {
       }
 
       visitedElements.add(el);
-      const rawLabel = extractLabel(el);
+      const pricingCol = detectMeeshoPricingColumn(el);
+      const rawLabel = pricingCol ? pricingCol.label : extractLabel(el);
       const humanLabel = rawLabel || el.placeholder || el.name || el.id || "Field";
-      const key = labelToKey(humanLabel);
-      const section = detectSectionName(el);
+      const key = pricingCol ? pricingCol.key : labelToKey(humanLabel);
+      const section = pricingCol ? "Pricing Details" : detectSectionName(el);
 
+      const inputType = (el.type || "").toLowerCase();
+      const isPricingControl = !!pricingCol || PRICING_KEYS.has(key);
+      const inTableCell = isPricingControl || !!el.closest("td, [role='cell'], [class*='cell' i]");
+      const inExplicitDropdown = !!el.closest(".ant-select, [role='combobox'], [aria-haspopup='listbox']");
       const hasDirectArrow = el.parentElement ? Array.from(el.parentElement.querySelectorAll("svg, i, span")).some(isDropdownArrowIcon) : false;
       const isInputDropdown = el.tagName === "SELECT" ||
-        el.getAttribute("role") === "combobox" ||
-        el.readOnly ||
-        (el.placeholder && el.placeholder.toLowerCase().startsWith("select")) ||
-        !!el.closest("[role='combobox'], [aria-haspopup='listbox'], [class*='select' i]:not([class*='selected']), [class*='dropdown' i], [class*='picker' i]") ||
-        hasDirectArrow;
+        (!isPricingControl && inputType !== "number" && inputType !== "checkbox" && inputType !== "radio" && (
+          el.getAttribute("role") === "combobox" ||
+          el.readOnly ||
+          (el.placeholder && el.placeholder.toLowerCase().startsWith("select")) ||
+          inExplicitDropdown ||
+          (!inTableCell && !!el.closest("[class*='select' i]:not([class*='selected']), [class*='dropdown' i], [class*='picker' i]")) ||
+          hasDirectArrow
+        ));
 
       fields.push({
         element: el,
@@ -608,6 +942,7 @@ window.MeeshoFieldMapper = (() => {
     cleanLabel,
     labelToKey,
     extractLabel,
+    detectMeeshoPricingColumn,
     detectSectionName,
     isCustomDropdown,
     getAllListingFields,

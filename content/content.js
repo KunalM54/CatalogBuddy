@@ -93,10 +93,10 @@
             const captureResult = window.MeeshoAutofillEngine.captureAllFields();
 
             if (captureResult.success) {
-              profile.fields = {
-                ...profile.fields,
-                ...captureResult.fields
-              };
+              profile.fields = window.MeeshoAutofillEngine.mergeCapturedFields(
+                profile.fields,
+                captureResult.fields
+              );
               profile.updatedAt = new Date().toISOString();
 
               const idx = profiles.findIndex(p => p.id === profile.id);

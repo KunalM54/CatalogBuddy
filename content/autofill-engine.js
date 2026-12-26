@@ -177,13 +177,27 @@ window.MeeshoAutofillEngine = (() => {
         return false;
       }
 
+      let valueToSet = stringValue;
+      const inputMode = (element.getAttribute("inputmode") || "").toLowerCase();
+      if (type === "number" || inputMode === "numeric" || inputMode === "decimal") {
+        const numericClean = stringValue.replace(/[₹,\s]/g, "");
+        if (!numericClean || isNaN(Number(numericClean))) {
+          return false;
+        }
+        valueToSet = numericClean;
+      }
+
+      try {
+        element.focus?.({ preventScroll: true });
+      } catch (e) {}
+
       if (element._valueTracker) {
         element._valueTracker.setValue((element.value || "") + "\0");
       }
       if (nativeInputValueSetter) {
-        nativeInputValueSetter.call(element, stringValue);
+        nativeInputValueSetter.call(element, valueToSet);
       } else {
-        element.value = stringValue;
+        element.value = valueToSet;
       }
     } else if (element.tagName === "TEXTAREA") {
       if (element._valueTracker) {
@@ -233,7 +247,15 @@ window.MeeshoAutofillEngine = (() => {
       element.innerText = stringValue;
     }
 
-    element.dispatchEvent(new Event("input",  { bubbles: true, cancelable: true }));
+    try {
+      if (typeof InputEvent === "function") {
+        element.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: stringValue, inputType: "insertText" }));
+      } else {
+        element.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+      }
+    } catch (e) {
+      element.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+    }
     element.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
     element.dispatchEvent(new Event("blur",   { bubbles: true, cancelable: true }));
 
@@ -879,6 +901,11 @@ window.MeeshoAutofillEngine = (() => {
 
     if (isDangerousActionElement(trigger)) return false;
 
+    // 2b. If dropdown already displays the exact target value, skip re-opening (prevents toggling multi-select checkboxes like Size)
+    if (!stringValue.includes(",") && dropdownDisplaysTarget(trigger, stringValue)) {
+      return true;
+    }
+
     // 3. Close any stale open dropdown first
     await ensureDropdownClosed(null);
     if (abortRequested) return false;
@@ -1029,7 +1056,7 @@ window.MeeshoAutofillEngine = (() => {
 
       if (applyBtn) {
         executeOptionClick(applyBtn);
-        await sleep(400); // Wait for Meesho's React state to render the dependent table
+        await sleep(600); // Wait for Meesho's React state to render the dependent table
       }
     }
 
@@ -1359,6 +1386,7 @@ window.MeeshoAutofillEngine = (() => {
                   cb.dispatchEvent(new Event("change", { bubbles: true }));
                   cb.dispatchEvent(new Event("input",  { bubbles: true }));
                 }
+                await sleep(150);
               }
               break;
             }
@@ -1448,6 +1476,43 @@ window.MeeshoAutofillEngine = (() => {
     };
   }
 
+  /**
+   * Smart merge captured fields into existing profile fields:
+   * - Never overwrites a saved non-empty value with an empty captured value.
+   * - Canonicalizes wrong_defective_returns_price into wrong_return_price so
+   *   Profile Manager and Autofill share one consistent source of truth.
+   */
+  function mergeCapturedFields(existingFields = {}, capturedFields = {}) {
+    const merged = { ...existingFields };
+    for (const [rawKey, entry] of Object.entries(capturedFields)) {
+      const targetKey = (rawKey === "wrong_defective_returns_price" || rawKey === "wrong_defective_return_price")
+        ? "wrong_return_price"
+        : rawKey;
+      const newVal = typeof entry === "object" && entry !== null && "value" in entry ? entry.value : entry;
+      const hasNewVal = newVal !== undefined && newVal !== null && String(newVal).trim() !== "";
+
+      const existing = merged[targetKey];
+      const existingVal = typeof existing === "object" && existing !== null && "value" in existing ? existing.value : existing;
+      const hasExistingVal = existingVal !== undefined && existingVal !== null && String(existingVal).trim() !== "";
+
+      if (hasNewVal || !existing || !hasExistingVal) {
+        if (targetKey === "wrong_return_price" && typeof entry === "object" && entry !== null) {
+          merged[targetKey] = {
+            ...entry,
+            key: "wrong_return_price",
+            label: "Wrong/Defective Returns Price"
+          };
+          // Remove legacy duplicate key if present
+          delete merged.wrong_defective_returns_price;
+          delete merged.wrong_defective_return_price;
+        } else {
+          merged[targetKey] = entry;
+        }
+      }
+    }
+    return merged;
+  }
+
   return {
     dispatchFullClick,
     setNativeValue,
@@ -1455,6 +1520,7 @@ window.MeeshoAutofillEngine = (() => {
     ensureDropdownClosed,
     highlightElement,
     captureAllFields,
+    mergeCapturedFields,
     autofillAllFields,
     stopAutofill,
     isRunning,

@@ -119,13 +119,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // Save changes from single-page form
-  btnSave.addEventListener("click", () => {
+  btnSave.addEventListener("click", async () => {
     if (!editingProfile) return;
 
     readFormToProfile(editingProfile);
     editingProfile.updatedAt = new Date().toISOString();
 
-    saveToStorage();
+    await saveToStorage();
     renderSidebarList();
     activeTitle.textContent = editingProfile.name;
     activeSubtitle.textContent = `${editingProfile.category || "General"} • Updated just now`;
@@ -271,12 +271,26 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   function getFieldValue(fields, key, fallbackLabels = []) {
     if (!fields) return "";
+    const extract = (v) => (typeof v === "object" && v !== null && "value" in v ? v.value : v);
+    const isNonEmpty = (val) => val !== undefined && val !== null && String(val).trim() !== "";
+
     if (fields[key] !== undefined) {
-      const v = fields[key];
-      return typeof v === "object" && v !== null && "value" in v ? v.value : v;
+      const directVal = extract(fields[key]);
+      if (isNonEmpty(directVal)) return directVal;
     }
+
+    // Check exact fallback key matches before fuzzy label matching
+    for (const fl of fallbackLabels) {
+      const flNorm = fl.toLowerCase();
+      if (fields[flNorm] !== undefined) {
+        const val = extract(fields[flNorm]);
+        if (isNonEmpty(val)) return val;
+      }
+    }
+
     for (const [k, v] of Object.entries(fields)) {
-      const val = typeof v === "object" && v !== null && "value" in v ? v.value : v;
+      const val = extract(v);
+      if (!isNonEmpty(val)) continue;
       const label = typeof v === "object" && v !== null && "label" in v ? v.label : k;
 
       if (k.toLowerCase() === key.toLowerCase()) return val;
@@ -287,6 +301,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     }
     return "";
+  }
+
+  function cleanNumericDisplay(val) {
+    if (val === undefined || val === null) return "";
+    const cleaned = String(val).replace(/[₹,\s]/g, "");
+    return cleaned && !isNaN(Number(cleaned)) ? cleaned : "";
   }
 
   function loadProfileToForm(p) {
@@ -331,9 +351,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("field-description").value = getFieldValue(f, "description", ["desc"]);
 
     // 3. Pricing
-    document.getElementById("field-meesho-price").value = getFieldValue(f, "meesho_price", ["price", "selling"]);
-    document.getElementById("field-wrong-return-price").value = getFieldValue(f, "wrong_return_price", ["return"]);
-    document.getElementById("field-mrp").value = getFieldValue(f, "mrp", ["mrp", "maximum retail", "product_mrp", "product mrp"]);
+    document.getElementById("field-meesho-price").value = cleanNumericDisplay(getFieldValue(f, "meesho_price", ["meesho_price", "customer_price", "selling_price", "meesho price"]));
+    document.getElementById("field-wrong-return-price").value = cleanNumericDisplay(getFieldValue(f, "wrong_return_price", ["wrong_defective_returns_price", "wrong_defective_return_price", "wrong/defective", "defective return"]));
+    document.getElementById("field-mrp").value = cleanNumericDisplay(getFieldValue(f, "mrp", ["mrp", "maximum retail", "product_mrp", "product mrp"]));
+    document.getElementById("field-inventory").value = cleanNumericDisplay(getFieldValue(f, "inventory", ["inventory", "stock", "available_inventory"]));
 
     // 4. Compliance
     document.getElementById("field-country").value = getFieldValue(f, "country_of_origin", ["country", "origin"]) || "India";
@@ -428,8 +449,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // 3. Pricing
     setField("meesho_price", document.getElementById("field-meesho-price").value.trim(), "Meesho Price", "Pricing Details");
-    setField("wrong_return_price", document.getElementById("field-wrong-return-price").value.trim(), "Wrong Return Price", "Pricing Details");
+    setField("wrong_return_price", document.getElementById("field-wrong-return-price").value.trim(), "Wrong/Defective Returns Price", "Pricing Details");
+    delete p.fields.wrong_defective_returns_price;
+    delete p.fields.wrong_defective_return_price;
     setField("mrp", document.getElementById("field-mrp").value.trim(), "MRP", "Pricing Details");
+    setField("inventory", document.getElementById("field-inventory").value.trim(), "Inventory", "Pricing Details");
 
     // 4. Compliance
     setField("country_of_origin", document.getElementById("field-country").value.trim(), "Country of Origin", "Compliance");
@@ -483,9 +507,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       /description/,
       /meesho_price/,
       /customer_price/,
-      /return_price/,
+      /returns?_price/,
       /wrong_return/,
+      /wrong_defective_return/,
       /mrp/,
+      /inventory/,
       /country/,
       /origin/,
       /manufacturer/,

@@ -221,7 +221,7 @@ window.MeeshoSidebar = (() => {
 
       let bucket = sectionName;
       if (!bucket || bucket === "General Details") {
-        if (l.includes("price") || l.includes("mrp")) {
+        if (l.includes("price") || l.includes("mrp") || l.includes("inventory")) {
           bucket = "Pricing";
         } else if (l.includes("gst") || l.includes("hsn") || l.includes("weight") || l.includes("sku") || l.includes("style") || l.includes("name") || l.includes("size")) {
           bucket = "Specifications";
@@ -416,10 +416,10 @@ window.MeeshoSidebar = (() => {
       const captureResult = window.MeeshoAutofillEngine.captureAllFields();
 
       if (captureResult.success && captureResult.totalDetected > 0) {
-        profile.fields = {
-          ...profile.fields,
-          ...captureResult.fields
-        };
+        profile.fields = window.MeeshoAutofillEngine.mergeCapturedFields(
+          profile.fields,
+          captureResult.fields
+        );
         profile.updatedAt = new Date().toISOString();
 
         const idx = profilesList.findIndex(p => p.id === profile.id);
