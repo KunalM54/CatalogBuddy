@@ -1,5 +1,5 @@
 /**
- * OrderBuddy - Background Service Worker
+ * CatalogBuddy - Background Service Worker
  * Manifest V3 compliant service worker.
  * Pure local operation - zero external network requests.
  * Clicking extension icon directly toggles the on-page sidebar.
@@ -26,7 +26,7 @@ chrome.runtime.onInstalled.addListener(async () => {
     await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
   }
 
-  console.log("OrderBuddy ready - clean state initialized.");
+  console.log("CatalogBuddy ready - clean state initialized.");
 });
 
 // Toggle on-page sidebar when extension toolbar icon is clicked

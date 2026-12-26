@@ -1,5 +1,5 @@
 /**
- * OrderBuddy - Popup Logic
+ * CatalogBuddy - Popup Logic
  * Design System: Skylearn (Friendly, accessible, clean UI)
  */
 

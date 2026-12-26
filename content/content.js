@@ -1,5 +1,5 @@
 /**
- * OrderBuddy - Main Content Script Entrypoint
+ * CatalogBuddy - Main Content Script Entrypoint
  * Coordinates on-page docked sidebar, field detection, capture, and autofill.
  */
 
@@ -126,7 +126,7 @@
             break;
         }
       } catch (err) {
-        console.error("OrderBuddy content script error:", err);
+        console.error("CatalogBuddy content script error:", err);
         sendResponse({ success: false, error: err.message });
       }
     })();

@@ -1,19 +1,19 @@
-# Chrome Web Store Listing — OrderBuddy
+# Chrome Web Store Listing — CatalogBuddy
 
 > Last Updated: 2026-11-03
 
 ## Store Listing
 
 **Extension Name**
-OrderBuddy - Fast Catalog Autofill
+CatalogBuddy - Fast Catalog Autofill for Meesho
 
 **Short Description**
-Accelerate product listings on the Meesho Supplier Panel with OrderBuddy one-click autofill, smart field capture, and multi-category profiles.
+Accelerate product listings on the Meesho Supplier Panel with CatalogBuddy one-click autofill, smart field capture, and multi-category profiles.
 
 **Detailed Description**
 Streamline and speed up your product catalog upload workflow on the Meesho Supplier Panel.
 
-OrderBuddy eliminates repetitive, manual data entry when uploading single product catalogs on Meesho. With reusable category profiles, instant field detection, and one-click autofill, sellers can cut catalog creation time from minutes to seconds.
+CatalogBuddy eliminates repetitive, manual data entry when uploading single product catalogs on Meesho. With reusable category profiles, instant field detection, and one-click autofill, sellers can cut catalog creation time from minutes to seconds.
 
 KEY FEATURES
 - One-Click Form Autofill: Fills all pricing, tax, logistics, attribute, and description fields with a single click.
@@ -22,16 +22,16 @@ KEY FEATURES
 - Auto Capture Existing Listings: Open any existing listing form to automatically extract and save fields into a reusable profile.
 - Docked On-Page Sidebar: Clean docked assistant for fast access without obstructing the seller form.
 - Offline Backup & Restore: Export and import your product profiles locally with zero cloud dependencies.
-- 100% Manual Control: OrderBuddy never automatically submits or publishes your listing. You review and submit every product manually.
+- 100% Manual Control: CatalogBuddy never automatically submits or publishes your listing. You review and submit every product manually.
 
 HOW TO USE
-1. Click the OrderBuddy toolbar icon or use the in-page sidebar on supplier.meesho.com.
+1. Click the CatalogBuddy toolbar icon or use the in-page sidebar on supplier.meesho.com.
 2. Select your product profile (or customize one in the Profile Manager).
 3. Click "One-Click Autofill Form" to populate all matching fields on the catalog page.
 4. Review your product details, upload your images, and manually submit the catalog to Quality Check (QC).
 
 PRIVACY & SECURITY
-Your catalog data never leaves your computer. OrderBuddy operates completely offline using local browser storage (`chrome.storage.local`). No analytics, no tracking, and no external server communication.
+Your catalog data never leaves your computer. CatalogBuddy operates completely offline using local browser storage (`chrome.storage.local`). No analytics, no tracking, and no external server communication.
 
 SUPPORT & FEEDBACK
 For assistance, profile templates, or feedback, visit our documentation or submit an issue via our developer support channels.
@@ -71,9 +71,6 @@ English
 | `scripting` | permissions | Enables runtime coordination of field highlighting and form element interaction on supplier listing forms. |
 | `*://supplier.meesho.com/*` | host_permissions | Allows the extension to detect input fields and automate form filling on the official Meesho Supplier panel. |
 | `*://*.meesho.com/*` | host_permissions | Supports subdomains and staging listing URLs used by Meesho sellers. |
-| `*://localhost/*` | host_permissions | Permits offline testing and local sandbox catalog form verification during development. |
-| `*://127.0.0.1/*` | host_permissions | Permits offline testing and local sandbox catalog form verification during development. |
-| `file:///*` | host_permissions | Enables local offline testing of bundled sample forms in developer mode. |
 
 ## Privacy & Data Use
 
@@ -103,7 +100,7 @@ The extension does NOT collect, transmit, or share any personal, financial, auth
 ## Privacy Policy
 
 **Privacy Policy URL**
-`https://github.com/orderbuddy/privacy-policy` (or seller's hosted repository)
+`https://github.com/KunalM54/CatalogBuddy/blob/main/SECURITY.md`
 
 ## Distribution
 
@@ -112,9 +109,9 @@ The extension does NOT collect, transmit, or share any personal, financial, auth
 
 ## Developer Info
 
-**Publisher Name**: OrderBuddy Tools
-**Contact Email**: support@orderbuddy.local
-**Support URL / Email**: support@orderbuddy.local
+**Publisher Name**: CatalogBuddy (Open Source)
+**Contact Email**: Report issues via GitHub Issues
+**Support URL / Email**: https://github.com/KunalM54/CatalogBuddy/issues
 
 ## Version History
 

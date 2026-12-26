@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a bug or broken field detection in CatalogBuddy
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report a bug! Please never include personal seller credentials or private account details.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug.
+      placeholder: e.g. Auto Capture missed the "Fabric" dropdown on the Sarees listing page.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce this?
+      placeholder: |
+        1. Open supplier.meesho.com -> Add Single Catalog
+        2. Click "Auto Capture All Fields"
+        3. Observe...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Extension Version
+      description: Check chrome://extensions
+      placeholder: "1.2.0"
+  - type: textarea
+    id: console-logs
+    attributes:
+      label: Console Errors (optional)
+      description: Any errors from DevTools Console
+      render: text

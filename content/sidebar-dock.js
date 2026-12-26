@@ -1,5 +1,5 @@
 /**
- * OrderBuddy - Docked On-Page Sidebar
+ * CatalogBuddy - Docked On-Page Sidebar
  * Design System: Skylearn (Friendly, rounded, accessible edtech aesthetic)
  */
 
@@ -26,7 +26,7 @@ window.MeeshoSidebar = (() => {
 
   function handleContextInvalidated() {
     setStatus("Extension updated. Please refresh page (F5).", "warning");
-    alert("OrderBuddy extension was updated or reloaded.\n\nPlease refresh this tab (F5) to reconnect.");
+    alert("CatalogBuddy extension was updated or reloaded.\n\nPlease refresh this tab (F5) to reconnect.");
   }
 
   async function init() {
@@ -39,7 +39,7 @@ window.MeeshoSidebar = (() => {
       currentProfileId = data.activeProfileId || (profilesList[0] ? profilesList[0].id : null);
       render();
     } catch (err) {
-      console.warn("[OrderBuddy] Extension context not available:", err);
+      console.warn("[CatalogBuddy] Extension context not available:", err);
     }
   }
 
@@ -89,10 +89,10 @@ window.MeeshoSidebar = (() => {
         <div class="meesho-sb-header">
           <div class="meesho-sb-brand">
             <div class="brand-icon-box" aria-hidden="true">
-              <img src="${chrome.runtime.getURL('icons/logo.png')}" alt="OrderBuddy Logo" class="meesho-sb-logo-img">
+              <img src="${chrome.runtime.getURL('icons/logo.png')}" alt="CatalogBuddy Logo" class="meesho-sb-logo-img">
             </div>
             <div class="brand-text-col">
-              <span class="brand-title">OrderBuddy</span>
+              <span class="brand-title">CatalogBuddy</span>
               <span class="brand-tag">Catalog Assistant</span>
             </div>
           </div>

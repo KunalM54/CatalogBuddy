@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an improvement or new feature for CatalogBuddy
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow pain point or limitation.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How should CatalogBuddy behave?
+    validations:
+      required: true
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Project Guarantees
+      options:
+        - label: This feature keeps 100% local storage (no external servers/tracking) and never auto-submits listings.
+          required: true
